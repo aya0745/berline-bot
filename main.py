@@ -242,7 +242,7 @@ async def poll_fallback():
             last_id[cid] = 0
 
     while True:
-        await asyncio.sleep(5)
+        await asyncio.sleep(30)  # 30 detik agar aman dari limit Telegram
         if not client_amel.is_connected():
             continue
         for cid in SEMUA_BASE_IDS:
@@ -251,9 +251,10 @@ async def poll_fallback():
                     last_id[cid] = max(last_id[cid], m.id)
                     asyncio.create_task(proses_pesan(m, cid))
             except FloodWaitError as e:
+                print(f"⏳ [POLL FLOODWAIT] Amel tidur {e.seconds} detik.")
                 await asyncio.sleep(e.seconds)
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"⚠️ [POLL ERROR] Base {cid}: {e}")
 
 # ==========================================
 # 6. SISTEM KONTROL BERLINE & EKSEKUTOR (JOURD & EJEH)
@@ -459,7 +460,7 @@ async def kirim_notifikasi_kesiapan():
                 pass
 
 # ==========================================
-# 8. STARTUP TERISOLASI (LIFESPAN)
+# 8. WATCHDOG & STARTUP TERISOLASI (LIFESPAN)
 # ==========================================
 async def konek_aman(client, nama):
     try:
@@ -474,6 +475,27 @@ async def konek_aman(client, nama):
     except Exception as e:
         print(f"❌ [{nama}] Gagal terhubung: {e}")
         return None
+
+async def watchdog_koneksi():
+    semua_klien = [
+        ("Amel", client_amel),
+        ("Berline", client_berline),
+        ("Jourd", clients_eksekutor["Jourd"]),
+        ("Ejeh", clients_eksekutor["Ejeh"]),
+    ]
+    while True:
+        await asyncio.sleep(60)  # Cek koneksi tiap 1 menit
+        for nama, client in semua_klien:
+            try:
+                if not client.is_connected():
+                    print(f"🔄 [WATCHDOG] {nama} terputus, menyambung ulang...")
+                    await client.connect()
+                    if await client.is_user_authorized():
+                        print(f"✅ [WATCHDOG] {nama} kembali terhubung!")
+                    else:
+                        print(f"❌ [WATCHDOG] Sesi {nama} mati / ke-logout!")
+            except Exception as e:
+                print(f"🚨 [WATCHDOG ERROR - {nama}] {e}")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -505,6 +527,7 @@ async def lifespan(app: FastAPI):
 
     BACKGROUND_TASKS.append(asyncio.create_task(kirim_notifikasi_kesiapan()))
     BACKGROUND_TASKS.append(asyncio.create_task(worker_eksekutor()))
+    BACKGROUND_TASKS.append(asyncio.create_task(watchdog_koneksi()))
     if me_amel:
         BACKGROUND_TASKS.append(asyncio.create_task(poll_fallback()))
 
